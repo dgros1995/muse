@@ -2,10 +2,12 @@ import {execa} from 'execa';
 import {constants as fsConstants, promises as fs} from 'fs';
 import {tmpdir} from 'os';
 import path from 'path';
+import {setTimeout as sleep} from 'timers/promises';
 
 const YT_DLP_VERSION_TIMEOUT_MS = 15_000;
 const YT_DLP_UPDATE_TIMEOUT_MS = 120_000;
 const YT_DLP_EXTRACT_TIMEOUT_MS = 45_000;
+const YT_DLP_EXTRACT_RETRY_DELAY_MS = 750;
 
 interface YtDlpMediaDownload {
   readonly url?: string;
@@ -121,6 +123,8 @@ const isExecaError = (error: unknown): error is {stderr?: string; shortMessage?:
 const toYouTubeWatchUrl = (videoIdOrUrl: string) => videoIdOrUrl.length === 11
   ? `https://www.youtube.com/watch?v=${videoIdOrUrl}`
   : videoIdOrUrl;
+
+const getExtractorArgs = () => firstNonEmpty(process.env.YT_DLP_EXTRACTOR_ARGS);
 
 export const getYtDlpVersion = async (): Promise<string> => {
   const {stdout} = await execa(getExecutable(), ['--version'], {
@@ -294,7 +298,7 @@ export const updateYtDlp = async (): Promise<YtDlpUpdateResult> => {
   };
 };
 
-export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlpMediaSource> => {
+const extractYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlpMediaSource> => {
   try {
     return await withTemporaryCookies(async cookiesPath => {
       const args = [
@@ -313,6 +317,11 @@ export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlp
 
       if (cookiesPath) {
         args.push('--cookies', cookiesPath);
+      }
+
+      const extractorArgs = getExtractorArgs();
+      if (extractorArgs) {
+        args.push('--extractor-args', extractorArgs);
       }
 
       args.push(toYouTubeWatchUrl(videoIdOrUrl));
@@ -352,5 +361,20 @@ export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlp
     }
 
     throw error;
+  }
+};
+
+export const getYouTubeMediaSource = async (videoIdOrUrl: string): Promise<YtDlpMediaSource> => {
+  try {
+    return await extractYouTubeMediaSource(videoIdOrUrl);
+  } catch (error: unknown) {
+    // YtDlpMediaUnavailableError is a definitive classification (age-restricted/unavailable);
+    // retrying won't change it. Everything else may be a transient network/throttling hiccup.
+    if (error instanceof YtDlpMediaUnavailableError) {
+      throw error;
+    }
+
+    await sleep(YT_DLP_EXTRACT_RETRY_DELAY_MS);
+    return extractYouTubeMediaSource(videoIdOrUrl);
   }
 };

@@ -79,6 +79,7 @@ services:
       - SPOTIFY_CLIENT_ID=
       - SPOTIFY_CLIENT_SECRET=
       # - YT_DLP_COOKIES_PATH=/run/secrets/youtube-cookies.txt
+      # - YT_DLP_EXTRACTOR_ARGS=youtube:player_client=default,-web
 ```
 
 If you keep the same `DISCORD_TOKEN`, reuse the same `/data` volume, and point your Compose service at a newer image tag, Muse will come back up with the same bot identity and persisted database/cache.
@@ -123,6 +124,18 @@ Age-restricted videos require cookies from an age-verified YouTube account. Expo
 Current YouTube extraction also requires a supported JavaScript runtime. The Docker image includes the matching `yt-dlp-ejs` package and uses its bundled Node.js runtime. Direct installs should install `yt-dlp[default]` and provide Node.js 22 or newer.
 
 The `ghcr.io/museofficial/muse:yt-dlp-latest` image is rebuilt on a schedule from the latest Muse release with the newest `yt-dlp` published to PyPI. Versioned refresh tags are also published as `:<muse-version>-yt-dlp-<yt-dlp-version>`.
+
+### Reducing lag, skips, and playback errors
+
+Most playback reliability problems (choppy/skipping audio, songs that silently fail to play, frequent `yt-dlp` extraction errors) come from two sources: an out-of-date `yt-dlp` build fighting YouTube's latest countermeasures, and YouTube throttling the specific "player client" `yt-dlp` extracted the stream with.
+
+- **Keep `yt-dlp` current.** This matters more than any other setting here — YouTube changes break older `yt-dlp` releases regularly, which surfaces as extraction errors. Use the `ghcr.io/museofficial/muse:yt-dlp-latest` image tag, or set `YT_DLP_AUTO_UPDATE=true`, or rebuild/update on your own schedule.
+- **Override the YouTube player client if streams are throttled or dropping mid-song.** Set `YT_DLP_EXTRACTOR_ARGS` to a value passed straight through to `yt-dlp --extractor-args`, for example:
+  ```
+  YT_DLP_EXTRACTOR_ARGS=youtube:player_client=default,-web
+  ```
+  This is a moving target — YouTube periodically restricts specific clients, and `yt-dlp` periodically adds workarounds. Consult [`yt-dlp`'s YouTube extractor documentation](https://github.com/yt-dlp/yt-dlp/wiki/Extractors#youtube) for the client combination that's currently recommended, and don't hardcode one long-term without occasionally re-checking it.
+- Muse already asks `ffmpeg` to reconnect on network errors, HTTP errors, and unexpected end-of-stream when reading a YouTube source, so brief connection drops mid-song shouldn't end playback early. If skips persist after the two steps above, the underlying connection to YouTube (network path, ISP throttling, etc.) is the next thing to check.
 
 ### SponsorBlock
 

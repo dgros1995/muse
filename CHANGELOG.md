@@ -6,6 +6,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Add `YT_DLP_EXTRACTOR_ARGS` to let operators override the YouTube player client `yt-dlp` uses, to work around client-specific throttling.
+- Retry once on transient (non-classified) `yt-dlp` extraction failures instead of failing playback immediately.
+- Add `ffmpeg` reconnect-on-network-error, reconnect-on-http-error, and reconnect-at-eof options for YouTube streams to reduce mid-song stalls and skips from connection drops.
+
 ## [2.11.6] - 2026-07-12
 
 - Add optional age-verified YouTube cookie-file support for age-restricted playback.

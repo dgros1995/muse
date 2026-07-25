@@ -671,6 +671,12 @@ export default class {
         '1',
         '-reconnect_delay_max',
         '5',
+        '-reconnect_at_eof',
+        '1',
+        '-reconnect_on_network_error',
+        '1',
+        '-reconnect_on_http_error',
+        '4xx,5xx',
       ]);
 
       const headerOptions = this.buildFfmpegHeaderOptions(mediaSource.headers);

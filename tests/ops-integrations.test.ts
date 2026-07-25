@@ -90,6 +90,7 @@ const ORIGINAL_ENV = {
   SPOTIFY_CLIENT_SECRET: process.env.SPOTIFY_CLIENT_SECRET,
   YOUTUBE_API_KEY: process.env.YOUTUBE_API_KEY,
   YT_DLP_COOKIES_PATH: process.env.YT_DLP_COOKIES_PATH,
+  YT_DLP_EXTRACTOR_ARGS: process.env.YT_DLP_EXTRACTOR_ARGS,
   YT_DLP_PATH: process.env.YT_DLP_PATH,
 };
 const VALID_MEDIA_RESPONSE = JSON.stringify({
@@ -207,6 +208,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   dependencyMocks.spotifyConstructorOptions.length = 0;
   delete process.env.YT_DLP_COOKIES_PATH;
+  delete process.env.YT_DLP_EXTRACTOR_ARGS;
   delete process.env.YT_DLP_PATH;
   delete process.env.MUSE_BUNDLED_YT_DLP_PATH;
   dependencyMocks.execa.mockResolvedValue({stdout: VALID_MEDIA_RESPONSE});
@@ -414,6 +416,67 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
     });
   });
 
+  it('passes a configured YT_DLP_EXTRACTOR_ARGS through to yt-dlp', async () => {
+    process.env.YT_DLP_PATH = '/fake/yt-dlp';
+    process.env.YT_DLP_EXTRACTOR_ARGS = 'youtube:player_client=default,-web';
+
+    await expect(getYouTubeMediaSource('abcdefghijk')).resolves.toBeDefined();
+
+    expect(dependencyMocks.execa).toHaveBeenCalledWith('/fake/yt-dlp', [
+      '--dump-single-json',
+      '--no-playlist',
+      '--skip-download',
+      '--no-warnings',
+      '--no-cache-dir',
+      '--js-runtimes',
+      'node',
+      '-f',
+      'bestaudio/best',
+      '-S',
+      'proto:https',
+      '--extractor-args',
+      'youtube:player_client=default,-web',
+      'https://www.youtube.com/watch?v=abcdefghijk',
+    ], {
+      timeout: 45_000,
+    });
+  });
+
+  it('retries once after a transient extraction failure and succeeds', async () => {
+    process.env.YT_DLP_PATH = '/fake/yt-dlp';
+    dependencyMocks.execa
+      .mockRejectedValueOnce({stderr: 'HTTP Error 403: Forbidden'})
+      .mockResolvedValueOnce({stdout: VALID_MEDIA_RESPONSE});
+
+    await expect(getYouTubeMediaSource('abcdefghijk')).resolves.toMatchObject({
+      url: 'https://media.example/requested.webm',
+    });
+
+    expect(dependencyMocks.execa).toHaveBeenCalledTimes(2);
+    expect(dependencyMocks.sleep).toHaveBeenCalledWith(750);
+  });
+
+  it('does not retry a definitively unavailable video', async () => {
+    process.env.YT_DLP_PATH = '/fake/yt-dlp';
+    dependencyMocks.execa.mockRejectedValue({stderr: 'ERROR: Private video. Sign in if you\'ve been granted access to this video'});
+
+    await expect(getYouTubeMediaSource('abcdefghijk')).rejects.toMatchObject({
+      reason: 'unavailable',
+    });
+
+    expect(dependencyMocks.execa).toHaveBeenCalledTimes(1);
+    expect(dependencyMocks.sleep).not.toHaveBeenCalled();
+  });
+
+  it('retries once and still throws if the second attempt also fails', async () => {
+    process.env.YT_DLP_PATH = '/fake/yt-dlp';
+    dependencyMocks.execa.mockRejectedValue({stderr: 'HTTP Error 429: Too Many Requests'});
+
+    await expect(getYouTubeMediaSource('abcdefghijk')).rejects.toThrow('yt-dlp failed to extract media');
+
+    expect(dependencyMocks.execa).toHaveBeenCalledTimes(2);
+  });
+
   it('hands reconnect and CRLF-normalized headers to ffmpeg', async () => {
     process.env.YT_DLP_PATH = '/fake/yt-dlp';
     const fileCache = {
@@ -447,6 +510,12 @@ describe('OPS-11 yt-dlp extraction and ffmpeg handoff', () => {
       '1',
       '-reconnect_delay_max',
       '5',
+      '-reconnect_at_eof',
+      '1',
+      '-reconnect_on_network_error',
+      '1',
+      '-reconnect_on_http_error',
+      '4xx,5xx',
       '-headers',
       'Authorization: Bearer media-token\r\nUser-Agent: Muse ops test\r\n',
     ]);
